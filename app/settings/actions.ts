@@ -33,27 +33,57 @@ export async function deleteToken(formData: FormData) {
   revalidatePath("/settings");
 }
 
-// タグの並び順をまとめて保存する（ids = 新しい順番のタグの id）
-export async function saveTagOrder(ids: number[]): Promise<boolean> {
+// タグの並び順とフォルダをまとめて保存する（items = 新しい順番のタグ）
+export async function saveTagLayout(
+  items: { id: number; folderId: number | null }[]
+): Promise<boolean> {
   const supabase = await createClient();
-  if (!Array.isArray(ids) || !ids.every((n) => Number.isInteger(n))) return false;
+  if (
+    !Array.isArray(items) ||
+    !items.every(
+      (it) =>
+        Number.isInteger(it.id) &&
+        (it.folderId === null || Number.isInteger(it.folderId))
+    )
+  ) {
+    return false;
+  }
 
-  // 自分のタグだけ（RLSで他人の分は見えない）
-  const { data: tags, error } = await supabase.from("tags").select("id, position");
-  if (error || !tags) return false;
-  const current = new Map(tags.map((t) => [t.id, t.position]));
+  // 自分のタグとフォルダだけ（RLSで他人の分は見えない）
+  const [{ data: tags }, { data: folders }] = await Promise.all([
+    supabase.from("tags").select("id, position, folder_id"),
+    supabase.from("tag_folders").select("id"),
+  ]);
+  if (!tags || !folders) return false;
+  const current = new Map(tags.map((t) => [t.id, t]));
+  const myFolders = new Set(folders.map((f) => f.id));
 
+  // 他人のフォルダや消えたフォルダには入れない
+  const order = items
+    .filter((it) => current.has(it.id))
+    .map((it) => ({
+      id: it.id,
+      folderId: it.folderId !== null && myFolders.has(it.folderId) ? it.folderId : null,
+    }));
   // 送られてこなかったタグ（別の画面で新しく作られた等）は後ろに付ける
-  const order = ids.filter((id) => current.has(id));
-  for (const t of tags) if (!order.includes(t.id)) order.push(t.id);
+  const sent = new Set(order.map((o) => o.id));
+  for (const t of tags) {
+    if (!sent.has(t.id)) order.push({ id: t.id, folderId: t.folder_id });
+  }
 
-  // 番号が変わったものだけ書き換える
+  // 変わったものだけ書き換える
   const results = await Promise.all(
     order
-      .map((id, position) => ({ id, position }))
-      .filter(({ id, position }) => current.get(id) !== position)
-      .map(({ id, position }) =>
-        supabase.from("tags").update({ position }).eq("id", id)
+      .map((o, position) => ({ ...o, position }))
+      .filter((o) => {
+        const c = current.get(o.id)!;
+        return c.position !== o.position || c.folder_id !== o.folderId;
+      })
+      .map((o) =>
+        supabase
+          .from("tags")
+          .update({ position: o.position, folder_id: o.folderId })
+          .eq("id", o.id)
       )
   );
   if (results.some((r) => r.error)) return false;
@@ -61,4 +91,79 @@ export async function saveTagOrder(ids: number[]): Promise<boolean> {
   revalidatePath("/settings");
   revalidatePath("/");
   return true;
+}
+
+export async function createFolder(formData: FormData) {
+  const supabase = await createClient();
+  const name = String(formData.get("name") ?? "").trim();
+  if (!name) return;
+
+  const { data: last } = await supabase
+    .from("tag_folders")
+    .select("position")
+    .order("position", { ascending: false, nullsFirst: false })
+    .limit(1)
+    .maybeSingle();
+
+  const { error } = await supabase
+    .from("tag_folders")
+    .insert({ name, position: (last?.position ?? -1) + 1 });
+  if (error) console.error("フォルダ作成に失敗:", error.message);
+
+  revalidatePath("/settings");
+  revalidatePath("/");
+}
+
+export async function renameFolder(formData: FormData) {
+  const supabase = await createClient();
+  const id = Number(formData.get("id"));
+  const name = String(formData.get("name") ?? "").trim();
+  if (!id || !name) return;
+
+  const { error } = await supabase.from("tag_folders").update({ name }).eq("id", id);
+  if (error) console.error("フォルダ名の変更に失敗:", error.message);
+
+  revalidatePath("/settings");
+  revalidatePath("/");
+}
+
+// フォルダを消す（中のタグは消えずに「フォルダなし」に戻る）
+export async function deleteFolder(formData: FormData) {
+  const supabase = await createClient();
+  const id = Number(formData.get("id"));
+  if (!id) return;
+
+  await supabase.from("tag_folders").delete().eq("id", id);
+  revalidatePath("/settings");
+  revalidatePath("/");
+}
+
+// フォルダの並びを1つ上（-1）か下（+1）へ
+export async function moveFolder(formData: FormData) {
+  const supabase = await createClient();
+  const id = Number(formData.get("id"));
+  const dir = Number(formData.get("dir"));
+  if (!id || (dir !== -1 && dir !== 1)) return;
+
+  const { data: folders } = await supabase
+    .from("tag_folders")
+    .select("id")
+    .order("position", { ascending: true, nullsFirst: false })
+    .order("id");
+  if (!folders) return;
+
+  const ids = folders.map((f) => f.id);
+  const i = ids.indexOf(id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= ids.length) return;
+  [ids[i], ids[j]] = [ids[j], ids[i]];
+
+  await Promise.all(
+    ids.map((folderId, position) =>
+      supabase.from("tag_folders").update({ position }).eq("id", folderId)
+    )
+  );
+
+  revalidatePath("/settings");
+  revalidatePath("/");
 }

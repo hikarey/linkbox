@@ -19,9 +19,10 @@ import {
   useSortable,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { saveTagOrder } from "./actions";
+import { saveTagLayout } from "./actions";
 
-type Tag = { id: number; name: string; count: number };
+type Tag = { id: number; name: string; count: number; folderId: number | null };
+type Folder = { id: number; name: string };
 
 function Chip({
   tag,
@@ -79,7 +80,7 @@ function Chip({
         <button
           type="button"
           onClick={onTop}
-          aria-label={`${tag.name} を先頭へ`}
+          aria-label={`${tag.name} をフォルダの先頭へ`}
           title="先頭へ"
           className="px-2 py-1.5 text-xs text-gray-400 hover:text-gray-900"
         >
@@ -91,12 +92,45 @@ function Chip({
   );
 }
 
-export function TagSorter({ initial }: { initial: Tag[] }) {
+export function TagSorter({ initial, folders }: { initial: Tag[]; folders: Folder[] }) {
   const [tags, setTags] = useState(initial);
   const [status, setStatus] = useState<"" | "saving" | "saved" | "error">("");
   const [, startTransition] = useTransition();
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const selecting = picked.size > 0;
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    // スマホは長押し（0.2秒）でつかむ。普通のスクロールと区別するため
+    useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
+
+  // 表示する区切り：フォルダ順 → 最後に「フォルダなし」
+  const sections: { key: string; folderId: number | null; name: string }[] = [
+    ...folders.map((f) => ({ key: `f${f.id}`, folderId: f.id, name: f.name })),
+    { key: "none", folderId: null, name: "フォルダなし" },
+  ];
+  const tagsIn = (list: Tag[], folderId: number | null) =>
+    list.filter((t) => t.folderId === folderId);
+
+  // 区切りごとの並びをつなげて、全体の順番にする
+  function flatten(bySection: Map<number | null, Tag[]>) {
+    return sections.flatMap((s) => bySection.get(s.folderId) ?? []);
+  }
+  function groupAll(list: Tag[]) {
+    return new Map(sections.map((s) => [s.folderId, tagsIn(list, s.folderId)]));
+  }
+
+  function save(next: Tag[]) {
+    const ordered = flatten(groupAll(next));
+    setTags(ordered);
+    setStatus("saving");
+    startTransition(async () => {
+      const ok = await saveTagLayout(ordered.map((t) => ({ id: t.id, folderId: t.folderId })));
+      setStatus(ok ? "saved" : "error");
+    });
+  }
 
   function toggle(id: number) {
     setPicked((prev) => {
@@ -108,55 +142,65 @@ export function TagSorter({ initial }: { initial: Tag[] }) {
   }
 
   // 選んだタグを、今の並びのまま まとめて動かす
-  function movePicked(where: "top" | "bottom" | number) {
+  function movePicked(where: "top" | "bottom" | { before: number } | { folder: number | null }) {
+    const groups = groupAll(tags);
     const chosen = tags.filter((t) => picked.has(t.id));
-    const rest = tags.filter((t) => !picked.has(t.id));
-    let next: Tag[];
-    if (where === "top") next = [...chosen, ...rest];
-    else if (where === "bottom") next = [...rest, ...chosen];
-    else {
-      const at = rest.findIndex((t) => t.id === where);
-      next = [...rest.slice(0, at), ...chosen, ...rest.slice(at)];
+    for (const [k, list] of groups) groups.set(k, list.filter((t) => !picked.has(t.id)));
+
+    if (where === "top" || where === "bottom") {
+      // それぞれ今のフォルダの中で先頭・末尾へ
+      for (const s of sections) {
+        const mine = chosen.filter((t) => t.folderId === s.folderId);
+        const rest = groups.get(s.folderId) ?? [];
+        groups.set(s.folderId, where === "top" ? [...mine, ...rest] : [...rest, ...mine]);
+      }
+    } else if ("before" in where) {
+      // 押したタグの前へ（そのタグのフォルダに入る）
+      const target = tags.find((t) => t.id === where.before);
+      if (!target) return;
+      const rest = groups.get(target.folderId) ?? [];
+      const at = rest.findIndex((t) => t.id === target.id);
+      const moved = chosen.map((t) => ({ ...t, folderId: target.folderId }));
+      groups.set(target.folderId, [...rest.slice(0, at), ...moved, ...rest.slice(at)]);
+    } else {
+      // フォルダの末尾へ
+      const rest = groups.get(where.folder) ?? [];
+      const moved = chosen.map((t) => ({ ...t, folderId: where.folder }));
+      groups.set(where.folder, [...rest, ...moved]);
     }
     setPicked(new Set());
-    save(next);
+    save(flatten(groups));
   }
 
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    // スマホは長押し（0.2秒）でつかむ。普通のスクロールと区別するため
-    useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
-  );
-
-  function save(next: Tag[]) {
-    setTags(next);
-    setStatus("saving");
-    startTransition(async () => {
-      const ok = await saveTagOrder(next.map((t) => t.id));
-      setStatus(ok ? "saved" : "error");
-    });
-  }
-
-  function onDragEnd(e: DragEndEvent) {
+  function onDragEnd(folderId: number | null, e: DragEndEvent) {
     const { active, over } = e;
     if (!over || active.id === over.id) return;
-    const from = tags.findIndex((t) => t.id === active.id);
-    const to = tags.findIndex((t) => t.id === over.id);
-    save(arrayMove(tags, from, to));
+    const groups = groupAll(tags);
+    const list = groups.get(folderId) ?? [];
+    const from = list.findIndex((t) => t.id === active.id);
+    const to = list.findIndex((t) => t.id === over.id);
+    if (from < 0 || to < 0) return;
+    groups.set(folderId, arrayMove(list, from, to));
+    save(flatten(groups));
+  }
+
+  function moveToTop(tag: Tag) {
+    const groups = groupAll(tags);
+    const list = groups.get(tag.folderId) ?? [];
+    groups.set(tag.folderId, [tag, ...list.filter((t) => t.id !== tag.id)]);
+    save(flatten(groups));
   }
 
   function sortBy(kind: "count" | "name") {
-    const next = [...tags].sort((a, b) =>
-      kind === "count" ? b.count - a.count : a.name.localeCompare(b.name, "ja")
-    );
-    save(next);
+    const cmp = (a: Tag, b: Tag) =>
+      kind === "count" ? b.count - a.count : a.name.localeCompare(b.name, "ja");
+    save([...tags].sort(cmp));
   }
 
   return (
     <div>
       <div className="flex flex-wrap items-center gap-2 mb-3 text-sm">
-        <span className="text-gray-500">全 {tags.length} 個 · まとめて並べる：</span>
+        <span className="text-gray-500">全 {tags.length} 個 · フォルダの中をまとめて：</span>
         <button
           type="button"
           onClick={() => sortBy("count")}
@@ -181,6 +225,23 @@ export function TagSorter({ initial }: { initial: Tag[] }) {
       {selecting && (
         <div className="sticky top-0 z-20 mb-3 flex flex-wrap items-center gap-2 rounded-xl bg-gray-900 px-3 py-2 text-sm text-white">
           <span>{picked.size} 個選択中</span>
+          <select
+            value=""
+            onChange={(e) => {
+              if (e.target.value === "") return;
+              movePicked({ folder: e.target.value === "none" ? null : Number(e.target.value) });
+            }}
+            className="rounded-lg bg-white/15 px-2 py-1 text-white [&>option]:text-gray-900"
+            aria-label="選んだタグを入れるフォルダ"
+          >
+            <option value="">フォルダへ移動…</option>
+            {folders.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.name}
+              </option>
+            ))}
+            <option value="none">フォルダなし</option>
+          </select>
           <button type="button" onClick={() => movePicked("top")} className="rounded-lg bg-white/15 px-2 py-1 hover:bg-white/25">
             先頭へ
           </button>
@@ -194,23 +255,49 @@ export function TagSorter({ initial }: { initial: Tag[] }) {
         </div>
       )}
 
-      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
-        <SortableContext items={tags.map((t) => t.id)} strategy={rectSortingStrategy}>
-          <ul className="flex flex-wrap gap-2">
-            {tags.map((t, i) => (
-              <Chip
-                key={t.id}
-                tag={t}
-                selected={picked.has(t.id)}
-                selecting={selecting}
-                onToggle={() => toggle(t.id)}
-                onTop={() => i > 0 && save(arrayMove(tags, i, 0))}
-                onDropHere={() => movePicked(t.id)}
-              />
-            ))}
-          </ul>
-        </SortableContext>
-      </DndContext>
+      <div className="space-y-4">
+        {sections.map((s) => {
+          const list = tagsIn(tags, s.folderId);
+          if (s.folderId === null && list.length === 0 && folders.length > 0) return null;
+          return (
+            <div key={s.key}>
+              {folders.length > 0 && (
+                <h3 className="text-xs font-medium text-gray-500 mb-2">
+                  {s.name}
+                  <span className="ml-1 text-gray-400">{list.length}</span>
+                </h3>
+              )}
+              {list.length === 0 ? (
+                <p className="text-xs text-gray-400 border border-dashed border-gray-200 rounded-lg px-3 py-2">
+                  タグを選んで「フォルダへ移動」から入れられます
+                </p>
+              ) : (
+                <DndContext
+                  sensors={sensors}
+                  collisionDetection={closestCenter}
+                  onDragEnd={(e) => onDragEnd(s.folderId, e)}
+                >
+                  <SortableContext items={list.map((t) => t.id)} strategy={rectSortingStrategy}>
+                    <ul className="flex flex-wrap gap-2">
+                      {list.map((t, i) => (
+                        <Chip
+                          key={t.id}
+                          tag={t}
+                          selected={picked.has(t.id)}
+                          selecting={selecting}
+                          onToggle={() => toggle(t.id)}
+                          onTop={() => i > 0 && moveToTop(t)}
+                          onDropHere={() => movePicked({ before: t.id })}
+                        />
+                      ))}
+                    </ul>
+                  </SortableContext>
+                </DndContext>
+              )}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

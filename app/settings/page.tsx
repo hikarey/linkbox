@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase-server";
-import { deleteToken } from "./actions";
+import { deleteToken, createFolder, renameFolder, deleteFolder, moveFolder } from "./actions";
 import { TagSorter } from "./tag-sorter";
 import { TokenForm } from "./token-form";
 
@@ -12,13 +12,22 @@ export default async function SettingsPage() {
     .order("created_at", { ascending: false });
   const { data: tags } = await supabase
     .from("tags")
-    .select("id, name, link_tags(links(deleted_at))")
+    .select("id, name, folder_id, link_tags(links(deleted_at))")
     .order("position", { ascending: true, nullsFirst: false })
     .order("id");
+  const { data: folderRows } = await supabase
+    .from("tag_folders")
+    .select("id, name")
+    .order("position", { ascending: true, nullsFirst: false })
+    .order("id");
+  const folders = folderRows ?? [];
+  const folderIds = new Set(folders.map((f) => f.id));
+
   // 各タグが付いている（削除されていない）リンクの数
   const tagList = (tags ?? []).map((t) => ({
     id: t.id,
     name: t.name,
+    folderId: t.folder_id !== null && folderIds.has(t.folder_id) ? t.folder_id : null,
     count: (t.link_tags ?? []).filter((lt) => {
       const l = Array.isArray(lt.links) ? lt.links[0] : lt.links;
       return l && !l.deleted_at;
@@ -36,14 +45,73 @@ export default async function SettingsPage() {
         </div>
 
         <section className="bg-white border border-gray-200 rounded-xl p-4 mb-6">
+          <h2 className="font-medium mb-1">タグのフォルダ</h2>
+          <p className="text-sm text-gray-500 mb-4">
+            一覧ページで、タグをフォルダごとに開け閉めできるようになります。フォルダを消しても中のタグは消えません。
+          </p>
+          <form action={createFolder} className="flex gap-2 mb-4">
+            <input
+              name="name"
+              required
+              placeholder="新しいフォルダ名（例：体）"
+              className="border border-gray-300 rounded-lg px-3 py-2 text-sm flex-1"
+            />
+            <button type="submit" className="bg-gray-900 text-white rounded-lg px-4 py-2 text-sm hover:bg-gray-700">
+              作成
+            </button>
+          </form>
+          {folders.length > 0 && (
+            <ul className="divide-y divide-gray-100">
+              {folders.map((f, i) => (
+                <li key={f.id} className="flex items-center gap-2 py-2 text-sm">
+                  <form action={renameFolder} className="flex flex-1 gap-2">
+                    <input type="hidden" name="id" value={f.id} />
+                    <input
+                      name="name"
+                      defaultValue={f.name}
+                      required
+                      aria-label="フォルダ名"
+                      className="border border-gray-200 rounded-lg px-2 py-1 flex-1 min-w-0"
+                    />
+                    <button type="submit" className="text-gray-600 hover:underline shrink-0">
+                      名前を保存
+                    </button>
+                  </form>
+                  <form action={moveFolder}>
+                    <input type="hidden" name="id" value={f.id} />
+                    <input type="hidden" name="dir" value="-1" />
+                    <button type="submit" disabled={i === 0} aria-label={`${f.name} を上へ`} className="w-7 h-7 rounded-lg border border-gray-300 hover:bg-gray-100 disabled:opacity-30">
+                      ↑
+                    </button>
+                  </form>
+                  <form action={moveFolder}>
+                    <input type="hidden" name="id" value={f.id} />
+                    <input type="hidden" name="dir" value="1" />
+                    <button type="submit" disabled={i === folders.length - 1} aria-label={`${f.name} を下へ`} className="w-7 h-7 rounded-lg border border-gray-300 hover:bg-gray-100 disabled:opacity-30">
+                      ↓
+                    </button>
+                  </form>
+                  <form action={deleteFolder}>
+                    <input type="hidden" name="id" value={f.id} />
+                    <button type="submit" className="text-red-600 hover:underline">
+                      削除
+                    </button>
+                  </form>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className="bg-white border border-gray-200 rounded-xl p-4 mb-6">
           <h2 className="font-medium mb-1">タグの並び順</h2>
           <p className="text-sm text-gray-500 mb-4">
-            タグをドラッグして並べ替えると、すぐ保存されます（スマホは長押しでつかめます）。タグを押すと選択でき、複数まとめて先頭・末尾・好きな位置へ動かせます。新しいタグは一番後ろに入ります。
+            タグをドラッグして並べ替えると、すぐ保存されます（スマホは長押しでつかめます）。タグを押すと選択でき、複数まとめてフォルダへ入れたり、先頭・末尾・好きな位置へ動かしたりできます。新しいタグは「フォルダなし」の一番後ろに入ります。
           </p>
           {tagList.length === 0 ? (
             <p className="text-sm text-gray-500">まだタグがありません。</p>
           ) : (
-            <TagSorter initial={tagList} />
+            <TagSorter key={folders.map((f) => f.id).join(",")} initial={tagList} folders={folders} />
           )}
         </section>
 

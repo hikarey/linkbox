@@ -34,11 +34,26 @@ export default async function Home({
   }
 
   // タグは設定ページで決めた並び順（決めていないものは作った順で後ろ）
-  const { data: allTags } = await supabase
-    .from("tags")
-    .select("name")
-    .order("position", { ascending: true, nullsFirst: false })
-    .order("id");
+  const [{ data: allTags }, { data: folderRows }] = await Promise.all([
+    supabase
+      .from("tags")
+      .select("name, folder_id")
+      .order("position", { ascending: true, nullsFirst: false })
+      .order("id"),
+    supabase
+      .from("tag_folders")
+      .select("id, name")
+      .order("position", { ascending: true, nullsFirst: false })
+      .order("id"),
+  ]);
+  const folders = folderRows ?? [];
+  const folderIds = new Set(folders.map((f) => f.id));
+  const tagsInFolder = (folderId: number | null) =>
+    (allTags ?? []).filter((t) =>
+      folderId === null
+        ? t.folder_id === null || !folderIds.has(t.folder_id)
+        : t.folder_id === folderId
+    );
   const tagOrder = new Map((allTags ?? []).map((t, i) => [t.name, i]));
   const byTagOrder = (a: { name: string }, b: { name: string }) =>
     (tagOrder.get(a.name) ?? 0) - (tagOrder.get(b.name) ?? 0);
@@ -138,31 +153,68 @@ export default async function Home({
           </button>
         </form>
 
-        <div className="flex flex-wrap gap-2 mb-4">
-          <Link
-            href="/"
-            className={`text-sm rounded-full px-3 py-1 border ${
-              selected.length === 0
-                ? "bg-gray-900 text-white border-gray-900"
-                : "bg-white border-gray-300 hover:bg-gray-100"
-            }`}
-          >
-            すべて
-          </Link>
-          {(allTags ?? []).map((t) => (
+        {(() => {
+          const chip = (name: string) => (
             <Link
-              key={t.name}
-              href={toggleHref(t.name)}
+              key={name}
+              href={toggleHref(name)}
               className={`text-sm rounded-full px-3 py-1 border ${
-                selected.includes(t.name)
+                selected.includes(name)
                   ? "bg-gray-900 text-white border-gray-900"
                   : "bg-white border-gray-300 hover:bg-gray-100"
               }`}
             >
-              {t.name}
+              {name}
             </Link>
-          ))}
-        </div>
+          );
+          const loose = tagsInFolder(null);
+          return (
+            <div className="mb-4 space-y-2">
+              <div className="flex flex-wrap gap-2">
+                <Link
+                  href="/"
+                  className={`text-sm rounded-full px-3 py-1 border ${
+                    selected.length === 0
+                      ? "bg-gray-900 text-white border-gray-900"
+                      : "bg-white border-gray-300 hover:bg-gray-100"
+                  }`}
+                >
+                  すべて
+                </Link>
+                {/* フォルダの中で選んでいるタグは、閉じていても見えるようにここにも出す */}
+                {folders.length > 0 &&
+                  selected
+                    .filter((n) => !loose.some((t) => t.name === n))
+                    .map((n) => chip(n))}
+              </div>
+              {folders.map((f) => {
+                const inside = tagsInFolder(f.id);
+                if (inside.length === 0) return null;
+                const hasSelected = inside.some((t) => selected.includes(t.name));
+                return (
+                  <details
+                    key={f.id}
+                    open={hasSelected}
+                    className="group bg-white border border-gray-200 rounded-xl"
+                  >
+                    <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-sm [&::-webkit-details-marker]:hidden">
+                      <span className="text-gray-400 transition-transform group-open:rotate-90">▸</span>
+                      <span className="font-medium">{f.name}</span>
+                      <span className="text-xs text-gray-400">{inside.length}</span>
+                      {hasSelected && <span className="ml-auto text-xs text-blue-600">選択中あり</span>}
+                    </summary>
+                    <div className="flex flex-wrap gap-2 px-3 pb-3">
+                      {inside.map((t) => chip(t.name))}
+                    </div>
+                  </details>
+                );
+              })}
+              {loose.length > 0 && (
+                <div className="flex flex-wrap gap-2 pt-1">{loose.map((t) => chip(t.name))}</div>
+              )}
+            </div>
+          );
+        })()}
 
         <p className="text-sm text-gray-500 mb-2">
           {selected.length > 0 && `「${selected.join("」と「")}」の両方が付いたリンク：`}

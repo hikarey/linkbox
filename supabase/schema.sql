@@ -66,3 +66,18 @@ create unique index links_url_active on links (url) where deleted_at is null;
 
 -- ===== タグの並び順 =====
 alter table tags add column position integer;
+
+-- ===== タグのフォルダ =====
+create table tag_folders (
+  id bigint generated always as identity primary key,
+  user_id uuid not null references auth.users(id) on delete cascade default auth.uid(),
+  name text not null,
+  position integer,
+  unique (user_id, name)
+);
+alter table tag_folders enable row level security;
+create policy "tag_folders は自分のものだけ"
+  on tag_folders for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
+alter table tags add column folder_id bigint references tag_folders(id) on delete set null;
