@@ -33,10 +33,15 @@ export default async function Home({
     return `/?${params.toString()}`;
   }
 
+  // タグは設定ページで決めた並び順（決めていないものは作った順で後ろ）
   const { data: allTags } = await supabase
     .from("tags")
     .select("name")
-    .order("name");
+    .order("position", { ascending: true, nullsFirst: false })
+    .order("id");
+  const tagOrder = new Map((allTags ?? []).map((t, i) => [t.name, i]));
+  const byTagOrder = (a: { name: string }, b: { name: string }) =>
+    (tagOrder.get(a.name) ?? 0) - (tagOrder.get(b.name) ?? 0);
 
   let query = supabase
     .from("links")
@@ -183,7 +188,7 @@ export default async function Home({
                   {hostname(link.url)}
                 </p>
                 <div className="flex flex-wrap gap-1 mt-2">
-                  {link.tags.map((t) => (
+                  {[...link.tags].sort(byTagOrder).map((t) => (
                     <Link
                       key={t.name}
                       href={toggleHref(t.name)}

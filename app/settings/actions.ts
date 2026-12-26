@@ -32,3 +32,35 @@ export async function deleteToken(formData: FormData) {
   await supabase.from("api_tokens").delete().eq("id", id);
   revalidatePath("/settings");
 }
+
+// タグの並びを1つ上（-1）か下（+1）へ動かす
+export async function moveTag(formData: FormData) {
+  const supabase = await createClient();
+  const id = Number(formData.get("id"));
+  const dir = Number(formData.get("dir"));
+  if (!id || (dir !== -1 && dir !== 1)) return;
+
+  // 今の並び順で自分のタグを全部取る（RLSで自分の分だけ）
+  const { data: tags } = await supabase
+    .from("tags")
+    .select("id")
+    .order("position", { ascending: true, nullsFirst: false })
+    .order("id");
+  if (!tags) return;
+
+  const ids = tags.map((t) => t.id);
+  const i = ids.indexOf(id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= ids.length) return;
+  [ids[i], ids[j]] = [ids[j], ids[i]];
+
+  // 0, 1, 2... と番号を振り直す
+  await Promise.all(
+    ids.map((tagId, position) =>
+      supabase.from("tags").update({ position }).eq("id", tagId)
+    )
+  );
+
+  revalidatePath("/settings");
+  revalidatePath("/");
+}

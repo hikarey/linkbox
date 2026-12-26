@@ -63,3 +63,6 @@ create policy "link_tags は誰でも削除できる"
 alter table links add column deleted_at timestamptz;
 alter table links drop constraint links_url_key;
 create unique index links_url_active on links (url) where deleted_at is null;
+
+-- ===== タグの並び順 =====
+alter table tags add column position integer;
