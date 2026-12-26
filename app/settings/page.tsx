@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase-server";
-import { deleteToken, moveTag } from "./actions";
+import { deleteToken } from "./actions";
+import { TagSorter } from "./tag-sorter";
 import { TokenForm } from "./token-form";
 
 export default async function SettingsPage() {
@@ -11,9 +12,18 @@ export default async function SettingsPage() {
     .order("created_at", { ascending: false });
   const { data: tags } = await supabase
     .from("tags")
-    .select("id, name")
+    .select("id, name, link_tags(links(deleted_at))")
     .order("position", { ascending: true, nullsFirst: false })
     .order("id");
+  // 各タグが付いている（削除されていない）リンクの数
+  const tagList = (tags ?? []).map((t) => ({
+    id: t.id,
+    name: t.name,
+    count: (t.link_tags ?? []).filter((lt) => {
+      const l = Array.isArray(lt.links) ? lt.links[0] : lt.links;
+      return l && !l.deleted_at;
+    }).length,
+  }));
 
   return (
     <main className="min-h-screen bg-gray-50 text-gray-900">
@@ -28,44 +38,12 @@ export default async function SettingsPage() {
         <section className="bg-white border border-gray-200 rounded-xl p-4 mb-6">
           <h2 className="font-medium mb-1">タグの並び順</h2>
           <p className="text-sm text-gray-500 mb-4">
-            ↑↓ で動かすと、一覧のタグもこの順番で表示されます。新しいタグは一番下に入ります。
+            タグをドラッグして並べ替えると、すぐ保存されて一覧もこの順番になります（スマホは長押しでつかめます）。⤒ で先頭へ。新しいタグは一番後ろに入ります。
           </p>
-          {(tags ?? []).length === 0 ? (
+          {tagList.length === 0 ? (
             <p className="text-sm text-gray-500">まだタグがありません。</p>
           ) : (
-            <ul className="divide-y divide-gray-100">
-              {(tags ?? []).map((t, i, all) => (
-                <li key={t.id} className="flex items-center justify-between py-2 text-sm">
-                  <span>{t.name}</span>
-                  <div className="flex gap-1">
-                    <form action={moveTag}>
-                      <input type="hidden" name="id" value={t.id} />
-                      <input type="hidden" name="dir" value="-1" />
-                      <button
-                        type="submit"
-                        disabled={i === 0}
-                        aria-label={`${t.name} を上へ`}
-                        className="w-8 h-8 rounded-lg border border-gray-300 hover:bg-gray-100 disabled:opacity-30"
-                      >
-                        ↑
-                      </button>
-                    </form>
-                    <form action={moveTag}>
-                      <input type="hidden" name="id" value={t.id} />
-                      <input type="hidden" name="dir" value="1" />
-                      <button
-                        type="submit"
-                        disabled={i === all.length - 1}
-                        aria-label={`${t.name} を下へ`}
-                        className="w-8 h-8 rounded-lg border border-gray-300 hover:bg-gray-100 disabled:opacity-30"
-                      >
-                        ↓
-                      </button>
-                    </form>
-                  </div>
-                </li>
-              ))}
-            </ul>
+            <TagSorter initial={tagList} />
           )}
         </section>
 

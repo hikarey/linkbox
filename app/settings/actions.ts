@@ -33,34 +33,32 @@ export async function deleteToken(formData: FormData) {
   revalidatePath("/settings");
 }
 
-// タグの並びを1つ上（-1）か下（+1）へ動かす
-export async function moveTag(formData: FormData) {
+// タグの並び順をまとめて保存する（ids = 新しい順番のタグの id）
+export async function saveTagOrder(ids: number[]): Promise<boolean> {
   const supabase = await createClient();
-  const id = Number(formData.get("id"));
-  const dir = Number(formData.get("dir"));
-  if (!id || (dir !== -1 && dir !== 1)) return;
+  if (!Array.isArray(ids) || !ids.every((n) => Number.isInteger(n))) return false;
 
-  // 今の並び順で自分のタグを全部取る（RLSで自分の分だけ）
-  const { data: tags } = await supabase
-    .from("tags")
-    .select("id")
-    .order("position", { ascending: true, nullsFirst: false })
-    .order("id");
-  if (!tags) return;
+  // 自分のタグだけ（RLSで他人の分は見えない）
+  const { data: tags, error } = await supabase.from("tags").select("id, position");
+  if (error || !tags) return false;
+  const current = new Map(tags.map((t) => [t.id, t.position]));
 
-  const ids = tags.map((t) => t.id);
-  const i = ids.indexOf(id);
-  const j = i + dir;
-  if (i < 0 || j < 0 || j >= ids.length) return;
-  [ids[i], ids[j]] = [ids[j], ids[i]];
+  // 送られてこなかったタグ（別の画面で新しく作られた等）は後ろに付ける
+  const order = ids.filter((id) => current.has(id));
+  for (const t of tags) if (!order.includes(t.id)) order.push(t.id);
 
-  // 0, 1, 2... と番号を振り直す
-  await Promise.all(
-    ids.map((tagId, position) =>
-      supabase.from("tags").update({ position }).eq("id", tagId)
-    )
+  // 番号が変わったものだけ書き換える
+  const results = await Promise.all(
+    order
+      .map((id, position) => ({ id, position }))
+      .filter(({ id, position }) => current.get(id) !== position)
+      .map(({ id, position }) =>
+        supabase.from("tags").update({ position }).eq("id", id)
+      )
   );
+  if (results.some((r) => r.error)) return false;
 
   revalidatePath("/settings");
   revalidatePath("/");
+  return true;
 }
