@@ -38,7 +38,7 @@ export default async function SettingsPage() {
         <section className="bg-white border border-gray-200 rounded-xl p-4 mb-6">
           <h2 className="font-medium mb-1">タグの並び順</h2>
           <p className="text-sm text-gray-500 mb-4">
-            タグをドラッグして並べ替えると、すぐ保存されて一覧もこの順番になります（スマホは長押しでつかめます）。⤒ で先頭へ。新しいタグは一番後ろに入ります。
+            タグをドラッグして並べ替えると、すぐ保存されます（スマホは長押しでつかめます）。タグを押すと選択でき、複数まとめて先頭・末尾・好きな位置へ動かせます。新しいタグは一番後ろに入ります。
           </p>
           {tagList.length === 0 ? (
             <p className="text-sm text-gray-500">まだタグがありません。</p>
