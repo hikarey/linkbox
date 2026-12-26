@@ -2,6 +2,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase-server";
 import { addLink, deleteLink, restoreLink } from "./actions";
 import { logout } from "./login/actions";
+import { TagInput } from "./tag-input";
 
 function hostname(url: string) {
   try {
@@ -126,7 +127,7 @@ export default async function Home({
 
         <form
           action={addLink}
-          className="bg-white border border-gray-200 rounded-xl p-4 mb-6 grid gap-2 sm:grid-cols-[2fr_1fr_1fr_auto]"
+          className="bg-white border border-gray-200 rounded-xl p-4 mb-6 grid gap-2 sm:grid-cols-[2fr_1fr_auto] sm:items-start"
         >
           <input
             name="url"
@@ -140,17 +141,18 @@ export default async function Home({
             placeholder="名前"
             className="border border-gray-300 rounded-lg px-3 py-2"
           />
-          <input
-            name="tags"
-            placeholder="タグ（料理, 音楽）"
-            className="border border-gray-300 rounded-lg px-3 py-2"
-          />
           <button
             type="submit"
-            className="bg-gray-900 text-white rounded-lg px-4 py-2 hover:bg-gray-700"
+            className="bg-gray-900 text-white rounded-lg px-4 py-2 hover:bg-gray-700 order-last sm:order-none sm:row-span-2 sm:self-stretch sm:max-h-[42px]"
           >
             追加
           </button>
+          <div className="sm:col-span-2 sm:col-start-1">
+            <TagInput
+              options={(allTags ?? []).map((t) => ({ name: t.name, folderId: t.folder_id }))}
+              folders={folders}
+            />
+          </div>
         </form>
 
         {(() => {

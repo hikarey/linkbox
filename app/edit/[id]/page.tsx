@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase-server";
 import { updateLink } from "./actions";
+import { TagInput } from "../../tag-input";
 
 export default async function EditPage({
   params,
@@ -18,6 +19,19 @@ export default async function EditPage({
     .maybeSingle();
 
   if (!link) notFound();
+
+  const [{ data: allTags }, { data: folders }] = await Promise.all([
+    supabase
+      .from("tags")
+      .select("name, folder_id")
+      .order("position", { ascending: true, nullsFirst: false })
+      .order("id"),
+    supabase
+      .from("tag_folders")
+      .select("id, name")
+      .order("position", { ascending: true, nullsFirst: false })
+      .order("id"),
+  ]);
 
   const tagText = link.tags.map((t) => t.name).join(", ");
 
@@ -48,14 +62,14 @@ export default async function EditPage({
           />
         </label>
 
-        <label className="flex flex-col gap-1">
-          <span className="text-sm text-gray-600">タグ（カンマ区切り）</span>
-          <input
-            name="tags"
+        <div className="flex flex-col gap-1">
+          <span className="text-sm text-gray-600">タグ</span>
+          <TagInput
+            options={(allTags ?? []).map((t) => ({ name: t.name, folderId: t.folder_id }))}
+            folders={folders ?? []}
             defaultValue={tagText}
-            className="border rounded px-2 py-1"
           />
-        </label>
+        </div>
 
         <div className="flex gap-2">
           <button type="submit" className="border rounded px-3 py-1">
